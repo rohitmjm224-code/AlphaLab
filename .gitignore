@@ -36,3 +36,9 @@ htmlcov/
 build/
 dist/
 *.egg-info/
+
+# AlphaLab market data
+data/
+*.db
+*.sqlite
+*.sqlite3
