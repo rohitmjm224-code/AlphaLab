@@ -8,3 +8,5 @@ jupyter
 pytest
 yfinance
 streamlit
+
+websockets>=13.0
