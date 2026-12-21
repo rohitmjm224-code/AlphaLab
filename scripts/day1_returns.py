@@ -4,29 +4,33 @@ import pandas as pd
 from python.analytics.returns import calculate_returns
 
 
-# Load sample market data
-data = pd.read_csv(
-    "data/samples/btc_sample.csv",
-    parse_dates=["date"]
-)
+def main():
+    data = pd.read_csv(
+        "data/samples/btc_sample.csv",
+        parse_dates=["date"]
+    )
 
-# Calculate returns
-results = calculate_returns(data["close"])
+    results = calculate_returns(data["close"])
 
-# Display results
-print("\nALPHALAB - DAY 1")
-print("=" * 50)
+    # Preserve dates alongside calculated returns.
+    output = pd.concat(
+        [data[["date", "close"]], results],
+        axis=1
+    )
 
-print("\nMarket Data:")
-print(data)
+    print("\nALPHALAB - DAY 1")
+    print("=" * 60)
 
-print("\nCalculated Returns:")
-print(results)
+    print("\nMarket Data and Returns:")
+    print(output.to_string(index=False))
 
-# Save results
-results.to_csv(
-    "data/samples/day1_returns_output.csv",
-    index=False
-)
+    output.to_csv(
+        "data/samples/day1_returns_output.csv",
+        index=False
+    )
 
-print("\nResults saved successfully!")
+    print("\nResults saved successfully!")
+
+
+if __name__ == "__main__":
+    main()
