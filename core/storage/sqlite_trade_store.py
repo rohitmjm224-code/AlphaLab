@@ -27,6 +27,7 @@ class SQLiteTradeStore:
         self._connection = sqlite3.connect(
             self.database_path,
             timeout=30.0,
+            check_same_thread=False,
         )
         self._connection.row_factory = sqlite3.Row
         self._create_schema()
