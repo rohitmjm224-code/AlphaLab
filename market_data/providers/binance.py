@@ -1,6 +1,8 @@
 
 """Binance public WebSocket trade-data adapter."""
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -12,14 +14,18 @@ from typing import Any
 from websockets.asyncio.client import connect
 
 from core.events.models import TradeEvent
-from market_data.providers.base import MarketDataProvider
+from market_data.providers.base import (
+    ConnectionMetrics,
+    ConnectionMonitor,
+    MarketDataProvider,
+)
 
 
 logger = logging.getLogger(__name__)
 
 
 class BinanceTradeStream(MarketDataProvider):
-    """Stream and normalize public Binance spot trade events."""
+    """Stream Binance spot trades and monitor connection health."""
 
     BASE_URL = "wss://stream.binance.com:9443/ws"
 
@@ -44,6 +50,12 @@ class BinanceTradeStream(MarketDataProvider):
 
         self.reconnect_initial_delay = reconnect_initial_delay
         self.reconnect_max_delay = reconnect_max_delay
+        self._connection_monitor = ConnectionMonitor()
+
+    @property
+    def connection_metrics(self) -> ConnectionMetrics:
+        """Return the current WebSocket connection metrics."""
+        return self._connection_monitor.metrics
 
     def build_stream_url(self, symbol: str) -> str:
         """Build the Binance raw trade-stream URL."""
@@ -71,7 +83,6 @@ class BinanceTradeStream(MarketDataProvider):
     ) -> TradeEvent:
         """Convert a Binance trade message into a normalized event."""
 
-        # Decode the message.
         if isinstance(message, bytes):
             message = message.decode("utf-8")
 
@@ -89,7 +100,6 @@ class BinanceTradeStream(MarketDataProvider):
         if payload.get("e") != "trade":
             raise ValueError("Message is not a Binance trade event.")
 
-        # Validate receipt timestamp OUTSIDE the broad parsing handler.
         received = received_timestamp or datetime.now(timezone.utc)
 
         if not isinstance(received, datetime):
@@ -100,7 +110,6 @@ class BinanceTradeStream(MarketDataProvider):
                 "received_timestamp must be timezone-aware."
             )
 
-        # Parse exchange-specific fields.
         try:
             exchange_symbol = str(payload["s"]).upper()
             symbol = self.normalize_symbol(exchange_symbol)
@@ -143,6 +152,9 @@ class BinanceTradeStream(MarketDataProvider):
         delay = self.reconnect_initial_delay
 
         while True:
+            connected = False
+            self._connection_monitor.record_attempt()
+
             try:
                 logger.info("Connecting to Binance stream: %s", url)
 
@@ -153,7 +165,14 @@ class BinanceTradeStream(MarketDataProvider):
                     close_timeout=10,
                 ) as websocket:
 
-                    logger.info("Connected to Binance stream: %s", symbol)
+                    self._connection_monitor.record_connected()
+                    connected = True
+
+                    logger.info(
+                        "Connected to Binance stream: %s",
+                        symbol,
+                    )
+
                     delay = self.reconnect_initial_delay
 
                     async for raw_message in websocket:
@@ -167,6 +186,10 @@ class BinanceTradeStream(MarketDataProvider):
 
                         yield event
 
+                    reason = "WebSocket stream closed normally"
+                    self._connection_monitor.record_disconnected(reason)
+                    connected = False
+
                     logger.warning(
                         "Binance stream closed. Reconnecting: %s",
                         symbol,
@@ -176,12 +199,28 @@ class BinanceTradeStream(MarketDataProvider):
                 logger.info("Binance stream cancelled: %s", symbol)
                 raise
 
-            except Exception:
+            except Exception as exc:
+                reason = f"{type(exc).__name__}: {exc}"
+
+                if connected:
+                    self._connection_monitor.record_disconnected(reason)
+                    connected = False
+                else:
+                    self._connection_monitor.record_connection_failure(
+                        reason
+                    )
+
                 logger.exception(
                     "Binance stream error for %s. Retrying in %.1f seconds.",
                     symbol,
                     delay,
                 )
+
+            finally:
+                # Closing or cancelling the generator deliberately should
+                # not be counted as an unexpected connection failure.
+                if connected:
+                    self._connection_monitor.record_stopped()
 
             await asyncio.sleep(delay)
             delay = min(delay * 2, self.reconnect_max_delay)

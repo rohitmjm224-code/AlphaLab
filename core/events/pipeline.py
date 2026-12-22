@@ -1,4 +1,3 @@
-
 """Integrated asynchronous market-data ingestion pipeline."""
 
 from __future__ import annotations
@@ -10,6 +9,10 @@ from pathlib import Path
 from core.events.async_queue import AsyncEventQueue, QueueMetrics
 from core.events.models import TradeEvent
 from core.events.processor import EventProcessor, ProcessorMetrics
+from core.events.sequence_tracker import (
+    TradeSequenceSnapshot,
+    TradeSequenceTracker,
+)
 from core.events.statistics import (
     MarketStatistics,
     MarketStatisticsSnapshot,
@@ -29,6 +32,8 @@ class PipelineMetrics:
 class MarketDataPipeline:
     """Connect an asynchronous queue, processor, statistics and storage."""
 
+    _SEQUENCE_RESTORE_BATCH_SIZE = 1_000
+
     def __init__(
         self,
         max_queue_size: int = 10_000,
@@ -41,6 +46,10 @@ class MarketDataPipeline:
         self._statistics = MarketStatistics(
             window_seconds=window_seconds
         )
+
+        self._sequence_tracker = TradeSequenceTracker()
+        self._sequence_tracking_skipped: dict[str, int] = {}
+        self._sequence_state_restored = False
 
         self._trade_store = (
             SQLiteTradeStore(database_path)
@@ -61,7 +70,7 @@ class MarketDataPipeline:
         self._storage_closed = False
 
     async def start(self) -> None:
-        """Start the background event-processing workers."""
+        """Restore persisted sequence state, then start event processing."""
 
         async with self._lifecycle_lock:
             if self._accepting_events:
@@ -74,11 +83,55 @@ class MarketDataPipeline:
                     "Pipeline storage has been closed"
                 )
 
+            if not self._sequence_state_restored:
+                await self._restore_sequence_state()
+
             await self._processor.start()
             self._accepting_events = True
 
+    async def _restore_sequence_state(self) -> None:
+        """Rebuild sequence tracking from persisted trades in ID order."""
+
+        if self._trade_store is None:
+            self._sequence_state_restored = True
+            return
+
+        instrument_ids = await asyncio.to_thread(
+            self._trade_store.get_instrument_ids
+        )
+
+        for instrument_id in instrument_ids:
+            offset = 0
+
+            while True:
+                events = await asyncio.to_thread(
+                    self._trade_store.get_trades_by_trade_id,
+                    instrument_id,
+                    self._SEQUENCE_RESTORE_BATCH_SIZE,
+                    offset,
+                )
+
+                if not events:
+                    break
+
+                for event in events:
+                    try:
+                        self._sequence_tracker.observe(event)
+                    except ValueError:
+                        key = event.instrument_id.strip().upper()
+                        self._sequence_tracking_skipped[key] = (
+                            self._sequence_tracking_skipped.get(key, 0) + 1
+                        )
+
+                offset += len(events)
+
+                if len(events) < self._SEQUENCE_RESTORE_BATCH_SIZE:
+                    break
+
+        self._sequence_state_restored = True
+
     async def publish(self, event: TradeEvent) -> None:
-        """Submit a trade event, waiting if the bounded queue is full."""
+        """Submit an event and track its sequence after queue acceptance."""
 
         if not isinstance(event, TradeEvent):
             raise TypeError("event must be a TradeEvent")
@@ -90,6 +143,17 @@ class MarketDataPipeline:
                 )
 
             await self._queue.put(event)
+
+            try:
+                self._sequence_tracker.observe(event)
+            except ValueError:
+                instrument_id = event.instrument_id.strip().upper()
+                self._sequence_tracking_skipped[instrument_id] = (
+                    self._sequence_tracking_skipped.get(
+                        instrument_id, 0
+                    )
+                    + 1
+                )
 
     async def wait_until_idle(self) -> None:
         """Wait until all queued events have been acknowledged."""
@@ -127,14 +191,22 @@ class MarketDataPipeline:
         self,
         instrument_id: str,
     ) -> MarketStatisticsSnapshot:
-        """Return statistics for one instrument."""
+        """Return market statistics for one instrument."""
 
         return self._statistics.snapshot(instrument_id)
 
     def snapshots(self) -> dict[str, MarketStatisticsSnapshot]:
-        """Return snapshots for every tracked instrument."""
+        """Return market statistics for every tracked instrument."""
 
         return self._statistics.snapshots()
+
+    def sequence_snapshot(
+        self,
+        instrument_id: str,
+    ) -> TradeSequenceSnapshot:
+        """Return trade sequence information for one instrument."""
+
+        return self._sequence_tracker.snapshot(instrument_id)
 
     def get_stored_trades(
         self,
@@ -163,6 +235,18 @@ class MarketDataPipeline:
         )
 
     @property
+    def sequence_tracker(self) -> TradeSequenceTracker:
+        """Expose the shared tracker for coordinated recovery."""
+
+        return self._sequence_tracker
+
+    @property
+    def trade_store(self) -> SQLiteTradeStore | None:
+        """Expose the shared store for coordinated recovery."""
+
+        return self._trade_store
+
+    @property
     def stored_trade_count(self) -> int:
         """Return the number of persisted trades."""
 
@@ -181,6 +265,12 @@ class MarketDataPipeline:
         """Indicate whether persistent storage is configured."""
 
         return self._trade_store is not None
+
+    @property
+    def sequence_tracking_skipped_count(self) -> int:
+        """Return the number of events with non-numeric trade IDs."""
+
+        return sum(self._sequence_tracking_skipped.values())
 
     @property
     def metrics(self) -> PipelineMetrics:
