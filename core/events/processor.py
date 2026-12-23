@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -20,20 +21,33 @@ class ProcessorMetrics:
 
     processed: int
     failed: int
+    retry_attempts: int
+    dead_lettered: int
     active_workers: int
     total_workers: int
     running: bool
 
 
+@dataclass(frozen=True, slots=True)
+class DeadLetterEvent:
+    """An event that exhausted its configured processing attempts."""
+
+    event: TradeEvent
+    attempts: int
+    error_type: str
+    error_message: str
+
+
 class EventProcessor:
     """
-    Processes TradeEvent objects using asynchronous workers.
+    Process TradeEvent objects using asynchronous workers.
 
-    Each worker retrieves an event, passes it to the configured handler,
-    and acknowledges the queue item. Ordinary handler exceptions are
-    recorded without terminating the worker.
+    Each event receives up to max_attempts handler attempts. Failed
+    attempts are retried with exponential backoff. Events that exhaust
+    their attempts are retained in an in-memory dead-letter collection.
 
-    Shutdown waits for queued and currently-processing events to finish.
+    Queue items are acknowledged only after successful processing or
+    after being transferred to the dead-letter collection.
     """
 
     def __init__(
@@ -41,6 +55,8 @@ class EventProcessor:
         event_queue: AsyncEventQueue,
         handler: EventHandler,
         worker_count: int = 1,
+        max_attempts: int = 3,
+        retry_base_delay: float = 0.5,
     ) -> None:
         if not isinstance(event_queue, AsyncEventQueue):
             raise TypeError("event_queue must be an AsyncEventQueue")
@@ -57,12 +73,39 @@ class EventProcessor:
         if worker_count <= 0:
             raise ValueError("worker_count must be greater than zero")
 
+        if (
+            not isinstance(max_attempts, int)
+            or isinstance(max_attempts, bool)
+        ):
+            raise TypeError("max_attempts must be an integer")
+
+        if max_attempts <= 0:
+            raise ValueError("max_attempts must be greater than zero")
+
+        if (
+            not isinstance(retry_base_delay, (int, float))
+            or isinstance(retry_base_delay, bool)
+        ):
+            raise TypeError("retry_base_delay must be a number")
+
+        if (
+            not math.isfinite(retry_base_delay)
+            or retry_base_delay < 0
+        ):
+            raise ValueError(
+                "retry_base_delay must be finite and non-negative"
+            )
+
         self._queue = event_queue
         self._handler = handler
         self._worker_count = worker_count
+        self._max_attempts = max_attempts
+        self._retry_base_delay = float(retry_base_delay)
 
         self._processed = 0
         self._failed = 0
+        self._retry_attempts = 0
+        self._dead_letters: list[DeadLetterEvent] = []
 
         self._tasks: list[asyncio.Task[None]] = []
         self._running = False
@@ -86,6 +129,7 @@ class EventProcessor:
                     name=f"alphalab-event-worker-{worker_number + 1}",
                 )
                 self._tasks.append(task)
+
         except BaseException:
             self._running = False
 
@@ -103,7 +147,8 @@ class EventProcessor:
         """
         Stop workers after all queued events have been acknowledged.
 
-        This method is safe to call when the processor is already stopped.
+        Retries remain part of the current queue task, so shutdown waits
+        for their completion before cancelling idle workers.
         """
 
         if not self._running:
@@ -111,7 +156,6 @@ class EventProcessor:
 
         self._running = False
 
-        # Do not cancel workers until all queued work is complete.
         await self._queue.join()
 
         for task in self._tasks:
@@ -129,6 +173,46 @@ class EventProcessor:
 
         await self._queue.join()
 
+    async def _process_event(self, event: TradeEvent) -> None:
+        """Process one event, retrying failures before dead-lettering."""
+
+        last_error: Exception | None = None
+
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                await self._handler(event)
+                self._processed += 1
+                return
+
+            except asyncio.CancelledError:
+                raise
+
+            except Exception as error:
+                last_error = error
+
+                if attempt == self._max_attempts:
+                    break
+
+                self._retry_attempts += 1
+
+                delay = self._retry_base_delay * (2 ** (attempt - 1))
+
+                if delay > 0:
+                    await asyncio.sleep(delay)
+
+        self._failed += 1
+
+        assert last_error is not None
+
+        self._dead_letters.append(
+            DeadLetterEvent(
+                event=event,
+                attempts=self._max_attempts,
+                error_type=type(last_error).__name__,
+                error_message=str(last_error),
+            )
+        )
+
     async def _worker(self) -> None:
         """Continuously consume and process events."""
 
@@ -136,18 +220,19 @@ class EventProcessor:
             event = await self._queue.get()
 
             try:
-                await self._handler(event)
-                self._processed += 1
+                await self._process_event(event)
 
             except asyncio.CancelledError:
                 raise
 
-            except Exception:
-                # Isolate ordinary processing failures.
-                self._failed += 1
-
             finally:
                 self._queue.task_done()
+
+    @property
+    def dead_letters(self) -> tuple[DeadLetterEvent, ...]:
+        """Return an immutable snapshot of dead-letter events."""
+
+        return tuple(self._dead_letters)
 
     @property
     def metrics(self) -> ProcessorMetrics:
@@ -160,6 +245,8 @@ class EventProcessor:
         return ProcessorMetrics(
             processed=self._processed,
             failed=self._failed,
+            retry_attempts=self._retry_attempts,
+            dead_lettered=len(self._dead_letters),
             active_workers=active_workers,
             total_workers=self._worker_count,
             running=self._running,

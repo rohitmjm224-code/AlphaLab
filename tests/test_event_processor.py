@@ -74,9 +74,12 @@ def test_processor_initial_metrics():
 
         assert metrics.processed == 0
         assert metrics.failed == 0
+        assert metrics.retry_attempts == 0
+        assert metrics.dead_lettered == 0
         assert metrics.active_workers == 0
         assert metrics.total_workers == 3
         assert not metrics.running
+        assert processor.dead_letters == ()
 
     asyncio.run(scenario())
 
@@ -141,6 +144,7 @@ def test_processor_processes_one_event():
         assert received == [event]
         assert processor.metrics.processed == 1
         assert processor.metrics.failed == 0
+        assert processor.metrics.retry_attempts == 0
 
         await processor.stop()
 
@@ -178,7 +182,82 @@ def test_processor_processes_multiple_events():
     asyncio.run(scenario())
 
 
-def test_processor_continues_after_handler_failure():
+def test_processor_retries_transient_handler_failure():
+    async def scenario():
+        queue = AsyncEventQueue()
+        attempts = {}
+
+        async def handler(event):
+            attempts[event.trade_id] = attempts.get(event.trade_id, 0) + 1
+
+            if attempts[event.trade_id] < 3:
+                raise ValueError("Temporary processing error")
+
+        processor = EventProcessor(
+            queue,
+            handler,
+            max_attempts=3,
+            retry_base_delay=0,
+        )
+
+        await processor.start()
+        await queue.put(make_trade("trade-retry"))
+        await processor.wait_until_idle()
+
+        assert attempts["trade-retry"] == 3
+        assert processor.metrics.processed == 1
+        assert processor.metrics.failed == 0
+        assert processor.metrics.retry_attempts == 2
+        assert processor.metrics.dead_lettered == 0
+        assert processor.dead_letters == ()
+
+        await processor.stop()
+
+    asyncio.run(scenario())
+
+
+def test_processor_moves_exhausted_event_to_dead_letter():
+    async def scenario():
+        queue = AsyncEventQueue()
+        attempts = []
+
+        async def handler(event):
+            attempts.append(event.trade_id)
+            raise ValueError("Permanent processing error")
+
+        processor = EventProcessor(
+            queue,
+            handler,
+            max_attempts=3,
+            retry_base_delay=0,
+        )
+
+        event = make_trade("trade-dead")
+
+        await processor.start()
+        await queue.put(event)
+        await processor.wait_until_idle()
+
+        assert attempts == ["trade-dead"] * 3
+        assert processor.metrics.processed == 0
+        assert processor.metrics.failed == 1
+        assert processor.metrics.retry_attempts == 2
+        assert processor.metrics.dead_lettered == 1
+
+        assert len(processor.dead_letters) == 1
+
+        dead_letter = processor.dead_letters[0]
+        assert dead_letter.event == event
+        assert dead_letter.attempts == 3
+        assert dead_letter.error_type == "ValueError"
+        assert dead_letter.error_message == "Permanent processing error"
+
+        await processor.stop()
+
+    asyncio.run(scenario())
+
+
+def test_processor_continues_after_event_is_dead_lettered():
     async def scenario():
         queue = AsyncEventQueue()
         received = []
@@ -189,7 +268,12 @@ def test_processor_continues_after_handler_failure():
 
             received.append(event.trade_id)
 
-        processor = EventProcessor(queue, handler)
+        processor = EventProcessor(
+            queue,
+            handler,
+            max_attempts=3,
+            retry_base_delay=0,
+        )
 
         await processor.start()
 
@@ -201,6 +285,8 @@ def test_processor_continues_after_handler_failure():
         assert received == ["trade-success"]
         assert processor.metrics.processed == 1
         assert processor.metrics.failed == 1
+        assert processor.metrics.retry_attempts == 2
+        assert processor.metrics.dead_lettered == 1
 
         await processor.stop()
 
@@ -233,6 +319,37 @@ def test_processor_stop_drains_pending_events():
         assert processor.metrics.processed == 20
         assert queue.size == 0
         assert not processor.metrics.running
+
+    asyncio.run(scenario())
+
+
+def test_processor_stop_waits_for_retries():
+    async def scenario():
+        queue = AsyncEventQueue()
+        attempts = []
+
+        async def handler(event):
+            attempts.append(event.trade_id)
+
+            if len(attempts) < 2:
+                raise ValueError("Temporary error")
+
+        processor = EventProcessor(
+            queue,
+            handler,
+            max_attempts=3,
+            retry_base_delay=0,
+        )
+
+        await processor.start()
+        await queue.put(make_trade("trade-retry"))
+
+        await processor.stop()
+
+        assert attempts == ["trade-retry", "trade-retry"]
+        assert processor.metrics.processed == 1
+        assert processor.metrics.retry_attempts == 1
+        assert queue.size == 0
 
     asyncio.run(scenario())
 
@@ -277,3 +394,42 @@ def test_processor_can_restart_after_stop():
         assert processor.metrics.processed == 2
 
     asyncio.run(scenario())
+
+
+def test_processor_rejects_invalid_retry_configuration():
+    queue = AsyncEventQueue()
+
+    async def handler(event):
+        pass
+
+    for invalid_attempts in (0, -1):
+        with pytest.raises(ValueError):
+            EventProcessor(
+                queue,
+                handler,
+                max_attempts=invalid_attempts,
+            )
+
+    for invalid_attempts in (1.5, True, "3"):
+        with pytest.raises(TypeError):
+            EventProcessor(
+                queue,
+                handler,
+                max_attempts=invalid_attempts,
+            )
+
+    for invalid_delay in (-0.1, float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            EventProcessor(
+                queue,
+                handler,
+                retry_base_delay=invalid_delay,
+            )
+
+    for invalid_delay in (True, "0.5"):
+        with pytest.raises(TypeError):
+            EventProcessor(
+                queue,
+                handler,
+                retry_base_delay=invalid_delay,
+            )
