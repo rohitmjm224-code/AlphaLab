@@ -24,7 +24,7 @@ Full method and limitations: [`docs/imbalance_results.md`](docs/imbalance_result
 - SQLite storage with exact decimal values, duplicate prevention and a `live` / `recovery` / `unknown` source label.
 - Trade ID gap detection, rebuilt from storage on restart.
 - Bounded historical recovery with separate startup and reconnect budgets, and rate-limit handling.
-- Up to three attempts per event with exponential backoff, then an in-memory dead-letter list.
+- Up to three attempts per event with exponential backoff, then a dead-letter record written to a JSON Lines file beside the database.
 - Live statistics that count each trade once.
 - Read-only data quality report.
 
@@ -41,7 +41,7 @@ Verification record: [`docs/day8_status.md`](docs/day8_status.md).
 
 ### Known limitations
 
-- Not production ready and not lossless. Dead-lettered events are not replayed and are lost when the process exits.
+- Not production ready and not lossless. Dead-lettered events are recorded on disk but not replayed.
 - A dead-lettered trade shows as a gap once a later trade is saved, but is not fetched again until the next startup backfill.
 - An event interrupted by worker cancellation is requeued in memory only, so it is lost if the process exits.
 - Duplicate detection keeps every trade ID in memory, so memory grows with run time.
@@ -145,7 +145,7 @@ streamlit run dashboard/app.py
 python -m pytest -q
 ```
 
-Latest verified result: 326 passed.
+Latest verified result: 329 passed.
 
 ## Future work
 

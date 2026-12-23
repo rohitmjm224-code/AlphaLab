@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from core.events.models import TradeEvent
 
 
 EventHandler = Callable[[TradeEvent], Awaitable[None]]
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +59,9 @@ class EventProcessor:
         worker_count: int = 1,
         max_attempts: int = 3,
         retry_base_delay: float = 0.5,
+        on_dead_letter: (
+            Callable[[DeadLetterEvent], Awaitable[None]] | None
+        ) = None,
     ) -> None:
         if not isinstance(event_queue, AsyncEventQueue):
             raise TypeError("event_queue must be an AsyncEventQueue")
@@ -98,6 +103,7 @@ class EventProcessor:
 
         self._queue = event_queue
         self._handler = handler
+        self._on_dead_letter = on_dead_letter
         self._worker_count = worker_count
         self._max_attempts = max_attempts
         self._retry_base_delay = float(retry_base_delay)
@@ -211,14 +217,23 @@ class EventProcessor:
 
         assert last_error is not None
 
-        self._dead_letters.append(
-            DeadLetterEvent(
-                event=event,
-                attempts=self._max_attempts,
-                error_type=type(last_error).__name__,
-                error_message=str(last_error),
-            )
+        dead_letter = DeadLetterEvent(
+            event=event,
+            attempts=self._max_attempts,
+            error_type=type(last_error).__name__,
+            error_message=str(last_error),
         )
+        self._dead_letters.append(dead_letter)
+
+        if self._on_dead_letter is not None:
+            try:
+                await self._on_dead_letter(dead_letter)
+            except Exception:
+                logger.exception(
+                    "Could not persist dead letter for trade %s; "
+                    "it is held in memory only.",
+                    event.trade_id,
+                )
 
     async def _worker(self) -> None:
         """Continuously consume and process events."""

@@ -9,7 +9,11 @@ from pathlib import Path
 
 from core.events.async_queue import AsyncEventQueue, QueueMetrics
 from core.events.models import TradeEvent
-from core.events.processor import EventProcessor, ProcessorMetrics
+from core.events.processor import (
+    DeadLetterEvent,
+    EventProcessor,
+    ProcessorMetrics,
+)
 from core.events.sequence_tracker import (
     TradeSequenceSnapshot,
     TradeSequenceTracker,
@@ -18,6 +22,7 @@ from core.events.statistics import (
     MarketStatistics,
     MarketStatisticsSnapshot,
 )
+from core.storage.dead_letter_log import DeadLetterLog
 from core.storage.sqlite_trade_store import SQLiteTradeStore
 
 
@@ -62,11 +67,22 @@ class MarketDataPipeline:
         )
 
         self._storage_lock = asyncio.Lock()
+        # Beside the database: market_data.db -> market_data.dead_letters.jsonl
+        self._dead_letter_log = (
+            DeadLetterLog(Path(database_path).with_suffix(".dead_letters.jsonl"))
+            if database_path is not None and str(database_path) != ":memory:"
+            else None
+        )
 
         self._processor = EventProcessor(
             event_queue=self._queue,
             handler=self._handle_event,
             worker_count=worker_count,
+            on_dead_letter=(
+                self._persist_dead_letter
+                if self._dead_letter_log is not None
+                else None
+            ),
         )
 
         self._lifecycle_lock = asyncio.Lock()
@@ -294,6 +310,18 @@ class MarketDataPipeline:
         """Return whether the pipeline is accepting events."""
 
         return self._accepting_events
+
+    async def _persist_dead_letter(self, dead_letter: DeadLetterEvent) -> None:
+        """Write a failed event to the dead-letter file."""
+
+        await asyncio.to_thread(
+            self._dead_letter_log.append,
+            dead_letter.event,
+            source=self._storage_source,
+            attempts=dead_letter.attempts,
+            error_type=dead_letter.error_type,
+            error_message=dead_letter.error_message,
+        )
 
     async def _handle_event(self, event: TradeEvent) -> None:
         """Persist an event before updating idempotent live statistics.
