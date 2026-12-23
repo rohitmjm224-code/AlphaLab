@@ -1,272 +1,62 @@
 # AlphaLab
-### Quantitative Trading Signal Research Platform
+### Quantitative Research and Market Data Platform
 
-AlphaLab is an educational quantitative research platform built in Python to study historical market data, engineer trading features, generate systematic trading signals, backtest strategies with transaction costs, and evaluate risk-adjusted performance.
+AlphaLab is an educational Python project for collecting market data, checking its quality, and testing trading ideas honestly.
 
-The project brings together quantitative finance concepts, data engineering, backtesting, risk analytics, automated testing, and interactive visualization in one reproducible research workflow.
+- **AlphaLab 1.0** studies daily BTC-USD data: features, signals, backtests, risk analytics and a Streamlit dashboard.
+- **AlphaLab 2.0** adds trade-level infrastructure for Binance Spot BTCUSDT and an intraday research study. The two are not yet integrated.
 
-> **Disclaimer:** AlphaLab is an educational research project, not a live trading system or investment recommendation. Historical results do not guarantee future performance.
+> **Disclaimer:** This is not a live trading system or investment advice. Historical results do not guarantee future performance.
 
 ---
 
-## Project Overview
+## Headline result (2.0)
 
-| Component | Implementation |
-|---|---|
-| Primary asset | Bitcoin (BTC-USD) |
-| Market data frequency | Daily |
-| Historical observations | 730 |
-| Programming language | Python 3.12 |
-| Data processing | Pandas, NumPy |
-| Market data | Yahoo Finance via yfinance |
-| Visualization | Streamlit |
-| Backtesting | Custom Python engine |
-| Testing | Pytest |
-| Dashboard | Interactive research dashboard |
+**Does one-minute order flow imbalance predict BTCUSDT returns? Not in any tradable way in this sample.**
 
-## Key Features
+On 67 million trades (9 to 22 December 2026), the rule chosen on development data earned 0.05 basis points gross per trade on the held-out test, against an assumed round-trip cost of 22. The rule and code were committed before the test was run.
 
-- **Market data ingestion:** Download historical OHLCV market data.
-- **Data validation:** Check missing values, duplicate dates, invalid prices, and OHLC consistency.
-- **Feature engineering:** Calculate returns, moving averages, exponential moving averages, momentum, and rolling volatility.
-- **Trading signals:** Generate moving-average crossover and momentum signals.
-- **Backtesting engine:** Simulate long-or-cash strategies using historical returns.
-- **Transaction costs:** Include configurable fees and slippage.
-- **Risk analytics:** Calculate CAGR, annualized volatility, Sharpe ratio, maximum drawdown, and Calmar ratio.
-- **Out-of-sample evaluation:** Evaluate strategies on a later chronological test period.
-- **Interactive dashboard:** Explore strategy performance, equity curves, drawdowns, signals, and backtest data.
-- **Automated testing:** Verify core modules with Pytest.
+Full method and limitations: [`docs/imbalance_results.md`](docs/imbalance_results.md).
 
-## Architecture
+## Market data infrastructure (2.0)
+
+- Asynchronous Binance WebSocket ingestion with reconnection monitoring.
+- SQLite storage with exact decimal values, duplicate prevention and a `live` / `recovery` / `unknown` source label.
+- Trade ID gap detection, rebuilt from storage on restart.
+- Bounded historical recovery with separate startup and reconnect budgets, and rate-limit handling.
+- Read-only data quality report.
 
 ```text
-                    AlphaLab
-                       |
-          +------------+------------+
-          |                         |
-     Market Data              Research Data
-          |                         |
-    Data Download             Data Validation
-          |                         |
-          +------------+------------+
-                       |
-                Feature Engineering
-                       |
-                Signal Generation
-                       |
-                 Backtesting
-                       |
-              Performance Analytics
-                       |
-          +------------+------------+
-          |                         |
-    Research Reports          Streamlit Dashboard
-          |                         |
-          +------------+------------+
-                       |
-                Research Results
+Binance WebSocket -> queue -> SQLite -> statistics
+                       |         ^
+                  gap tracker    |
+                       +--> historical recovery (REST)
+
+Binance public files -> one-minute bars -> imbalance study
 ```
 
-## Repository Structure
+Verification record: [`docs/day8_status.md`](docs/day8_status.md).
 
-```text
-AlphaLab/
-│
-├── dashboard/
-│   └── app.py
-│
-├── data/
-│   └── samples/
-│       ├── btc_sample.csv
-│       ├── btc_historical.csv
-│       ├── btc_features.csv
-│       ├── btc_signals.csv
-│       ├── btc_ma_backtest.csv
-│       ├── btc_momentum_backtest.csv
-│       ├── btc_performance_report.csv
-│       └── btc_out_of_sample_report.csv
-│
-├── docs/
-│   └── RESEARCH_METHODOLOGY.md
-│
-├── python/
-│   ├── analytics/
-│   │   ├── returns.py
-│   │   ├── data_validation.py
-│   │   ├── market_data.py
-│   │   └── performance.py
-│   │
-│   ├── features/
-│   │   └── technical.py
-│   │
-│   ├── signals/
-│   │   └── technical_signals.py
-│   │
-│   └── backtesting/
-│       └── engine.py
-│
-├── scripts/
-│   ├── download_market_data.py
-│   ├── day1_returns.py
-│   ├── day2_validate_data.py
-│   ├── day2_features.py
-│   ├── day3_generate_signals.py
-│   ├── day4_backtest.py
-│   ├── day5_performance.py
-│   └── day7_out_of_sample.py
-│
-├── tests/
-│   ├── test_returns.py
-│   ├── test_data_validation.py
-│   ├── test_features.py
-│   ├── test_market_data.py
-│   ├── test_signals.py
-│   ├── test_backtest.py
-│   └── test_performance.py
-│
-├── research/
-├── benchmarks/
-├── requirements.txt
-├── .gitignore
-└── README.md
-```
+### Known limitations
 
-## Technology Stack
+- Not production ready and not lossless: failed event handlers are not retried.
+- Budgeted recovery suits short outages. It cannot clear a multi-million-ID backlog.
+- An unavailable trade ID at the start of a gap stalls that gap.
+- Recovery pauses reading from the live stream.
+- Rate-limit handling is unit tested only.
 
-| Technology | Purpose |
-|---|---|
-| Python 3.12 | Core implementation |
-| Pandas | Financial time-series processing |
-| NumPy | Numerical calculations |
-| SciPy | Scientific computing |
-| Statsmodels | Statistical analysis |
-| Matplotlib | Visualization |
-| yfinance | Historical market data |
-| Streamlit | Interactive dashboard |
-| Pytest | Automated testing |
+## Research platform (1.0)
 
-## Installation
+- Historical OHLCV download through yfinance, with validation checks.
+- Returns, moving averages, momentum and rolling volatility.
+- Moving average crossover (10/30) and momentum (20) signals, long or cash, lagged one observation.
+- Backtests with 10 basis points fees and 5 basis points slippage.
+- CAGR, volatility, Sharpe ratio, maximum drawdown and Calmar ratio.
+- Streamlit dashboard.
 
-### 1. Clone the repository
+### Out-of-sample results
 
-```bash
-git clone https://github.com/YOUR_USERNAME/AlphaLab.git
-cd AlphaLab
-```
-
-Replace `YOUR_USERNAME` with your GitHub username.
-
-### 2. Create a virtual environment
-
-```bash
-python3.12 -m venv .venv
-```
-
-### 3. Activate the environment
-
-macOS / Linux:
-
-```bash
-source .venv/bin/activate
-```
-
-Windows:
-
-```bash
-.venv\Scripts\activate
-```
-
-### 4. Install dependencies
-
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-## Running AlphaLab
-
-### Download historical market data
-
-```bash
-python -m scripts.download_market_data
-```
-
-### Generate trading signals
-
-```bash
-python -m scripts.day3_generate_signals
-```
-
-### Run backtests
-
-```bash
-python -m scripts.day4_backtest
-```
-
-### Generate performance analytics
-
-```bash
-python -m scripts.day5_performance
-```
-
-### Run out-of-sample evaluation
-
-```bash
-python -m scripts.day7_out_of_sample
-```
-
-### Launch the dashboard
-
-```bash
-streamlit run dashboard/app.py
-```
-
-Open the local URL displayed in the terminal, normally:
-
-```text
-http://localhost:8501
-```
-
-## Backtesting Methodology
-
-AlphaLab currently implements two systematic strategies.
-
-### 1. Moving Average Crossover
-
-- Fast moving average: 10 observations.
-- Slow moving average: 30 observations.
-- Long position when the fast average exceeds the slow average.
-- Cash otherwise.
-
-### 2. Momentum Strategy
-
-- Momentum window: 20 observations.
-- Long position when momentum is positive.
-- Cash otherwise.
-
-### Execution assumptions
-
-| Parameter | Value |
-|---|---:|
-| Fee | 10 basis points |
-| Slippage | 5 basis points |
-| Total assumed cost | 15 basis points |
-| Benchmark | Buy and Hold |
-| Position types | Long / Cash |
-
-Signals are lagged by one observation to avoid applying a signal to the same day's return from which it was calculated.
-
-These are simplified daily backtesting assumptions. Intraday execution, market impact, liquidity constraints, and live order routing are not modeled.
-
-## Historical Research Results
-
-### Out-of-sample evaluation
-
-The current evaluation uses a chronological split of 730 observations:
-
-- Development period: 510 observations.
-- Test period: 220 observations.
-- Test period: 15 May 2026 – 21 December 2026.
+730 daily observations: 510 for development, 220 for testing (15 May to 21 December 2026).
 
 | Metric | Moving Average | Momentum |
 |---|---:|---:|
@@ -277,58 +67,85 @@ The current evaluation uses a chronological split of 730 observations:
 | Calmar ratio | -0.986 | +3.120 |
 | Market exposure | 37.27% | 35.00% |
 
-The buy-and-hold benchmark had an annualized CAGR of -61.13% during this test period.
+Buy and hold had an annualized CAGR of -61.13% over the same period.
 
-**Interpretation:** Momentum performed better than Moving Average and buy-and-hold in this particular historical test period. This is an experimental result, not evidence of a persistent or statistically significant trading edge.
+This is one asset over a short period. It is **not** evidence of a persistent or statistically significant edge. See [`docs/RESEARCH_METHODOLOGY.md`](docs/RESEARCH_METHODOLOGY.md).
 
-The test period is relatively short and covers only one asset. Parameter selection, transaction-cost assumptions, and market conditions can materially affect the results.
+## Repository structure
 
-For full assumptions and limitations, see `docs/RESEARCH_METHODOLOGY.md`.
+```text
+core/          instruments, events, storage, data quality (2.0)
+market_data/   Binance provider and historical recovery (2.0)
+research/      one-minute bars and imbalance study (2.0)
+python/        analytics, features, signals, backtesting (1.0)
+dashboard/     Streamlit app (1.0)
+scripts/       command-line entry points
+tests/         automated tests
+docs/          methodology, results and verification records
+```
+
+## Installation
+
+Python 3.12.
+
+```bash
+git clone https://github.com/rohitmjm224-code/AlphaLab.git
+cd AlphaLab
+python3.12 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+```
+
+## Usage
+
+### Live ingestion
+
+```bash
+python scripts/stream_binance_to_storage.py
+```
+
+Historical recovery needs a Binance API key in the `BINANCE_API_KEY` environment variable. No trading permission is required. Never commit the key.
+
+### Data quality report
+
+```bash
+python scripts/report_data_quality.py
+```
+
+### Imbalance study
+
+Download daily BTCUSDT trade files and their `.CHECKSUM` files from `data.binance.vision` into `data/public`, then:
+
+```bash
+python scripts/build_bars.py
+python scripts/run_imbalance_study.py --final
+```
+
+The bar builder uses every file in that folder. The study splits at 19 December 2026, so reproducing the published figures needs exactly the files for 9 to 22 December.
+
+### AlphaLab 1.0
+
+```bash
+python -m scripts.download_market_data
+python -m scripts.day3_generate_signals
+python -m scripts.day4_backtest
+python -m scripts.day5_performance
+python -m scripts.day7_out_of_sample
+streamlit run dashboard/app.py
+```
 
 ## Testing
 
-Run the complete automated test suite:
-
 ```bash
-python -m pytest tests/ -v
+python -m pytest -q
 ```
 
-Latest verified result:
+Latest verified result: 308 passed.
 
-```text
-74 passed in 0.56s
-```
+## Future work
 
-The tests cover:
-
-- Financial return calculations
-- Data validation
-- Feature engineering
-- Historical market-data handling
-- Signal generation and signal timing
-- Backtesting and transaction costs
-- Performance and risk analytics
-
-## Future Improvements
-
-- Multi-asset strategy research
-- Walk-forward validation
-- Parameter sensitivity analysis
-- Statistical significance testing
-- More realistic execution and market-impact models
-- Portfolio construction and position sizing
-- Experiment tracking and reproducibility
-- C++ performance optimization
-- Advanced risk-management analytics
-
-## Research Disclaimer
-
-AlphaLab is an educational quantitative finance and software engineering project.
-
-All performance results are based on historical data and simplified backtesting assumptions. Backtests may differ materially from live trading due to execution costs, liquidity, market impact, data quality, and changing market conditions.
-
-Nothing in this repository constitutes financial advice or a recommendation to buy or sell any financial instrument.
-
----
-
-**AlphaLab — Educational Quantitative Research Project**
+- Shorter horizons and order book data, tested on new dates.
+- Walk-forward validation and significance testing that accounts for dependence.
+- Bulk backfill of the local database.
+- Multiple symbols.
+- Connecting the 1.0 research tools to 2.0 data.
