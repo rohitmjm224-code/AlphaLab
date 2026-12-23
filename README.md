@@ -42,7 +42,7 @@ Verification record: [`docs/day8_status.md`](docs/day8_status.md).
 ### Known limitations
 
 - Not production ready and not lossless. Dead-lettered events are not replayed and are lost when the process exits.
-- A dead-lettered trade is not reported as a gap until the next restart.
+- A dead-lettered trade shows as a gap once a later trade is saved, but is not fetched again until the next startup backfill.
 - An event being processed when its worker is cancelled is not recovered.
 - Duplicate detection keeps every trade ID in memory, so memory grows with run time.
 - Budgeted recovery suits short outages. It cannot clear a multi-million-ID backlog.
@@ -145,7 +145,7 @@ streamlit run dashboard/app.py
 python -m pytest -q
 ```
 
-Latest verified result: 319 passed.
+Latest verified result: 321 passed.
 
 ## Future work
 

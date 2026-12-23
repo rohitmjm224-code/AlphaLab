@@ -135,7 +135,7 @@ class MarketDataPipeline:
         self._sequence_state_restored = True
 
     async def publish(self, event: TradeEvent) -> None:
-        """Submit an event and track its sequence after queue acceptance."""
+        """Submit an event for processing."""
 
         if not isinstance(event, TradeEvent):
             raise TypeError("event must be a TradeEvent")
@@ -148,16 +148,20 @@ class MarketDataPipeline:
 
             await self._queue.put(event)
 
-            try:
-                self._sequence_tracker.observe(event)
-            except ValueError:
-                instrument_id = event.instrument_id.strip().upper()
-                self._sequence_tracking_skipped[instrument_id] = (
-                    self._sequence_tracking_skipped.get(
-                        instrument_id, 0
-                    )
-                    + 1
-                )
+            # With storage, a trade counts as seen only once it is saved.
+            if self._trade_store is None:
+                self._track_sequence(event)
+
+    def _track_sequence(self, event: TradeEvent) -> None:
+        """Record the event's ID, counting IDs that cannot be tracked."""
+
+        try:
+            self._sequence_tracker.observe(event)
+        except ValueError:
+            instrument_id = event.instrument_id.strip().upper()
+            self._sequence_tracking_skipped[instrument_id] = (
+                self._sequence_tracking_skipped.get(instrument_id, 0) + 1
+            )
 
     async def wait_until_idle(self) -> None:
         """Wait until all queued events have been acknowledged."""
@@ -313,3 +317,6 @@ class MarketDataPipeline:
                 )
 
         self._statistics.record(event)
+
+        if self._trade_store is not None:
+            self._track_sequence(event)
