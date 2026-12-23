@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import random
 import time
@@ -45,15 +46,16 @@ class RecoveryResult:
 class BinanceHistoricalTradeClient:
     """Asynchronous client for Binance individual historical trades.
 
-    Retries are bounded. HTTP 429/418 and transient 5xx responses are retried;
-    permanent 4xx responses fail immediately. Retry-After is respected but
-    capped to avoid an unbounded sleep.
+    Retries are bounded. HTTP 429 and transient 5xx responses are retried.
+    HTTP 418 (IP ban) and other 4xx responses fail immediately. Retry-After is
+    never shortened: if it exceeds max_retry_delay_seconds, the request fails.
+    max_retry_delay_seconds also caps exponential backoff.
     """
 
     BASE_URL = "https://api.binance.com"
     ENDPOINT = "/api/v3/historicalTrades"
     MAX_LIMIT = 1000
-    RETRYABLE_STATUS_CODES = {418, 429, 500, 502, 503, 504}
+    RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
     def __init__(
         self,
@@ -106,12 +108,14 @@ class BinanceHistoricalTradeClient:
         )
 
     def _retry_delay(self, attempt: int, retry_after: str | None) -> float:
-        """Return a bounded delay, preferring Binance's Retry-After header."""
+        """Return Binance's Retry-After delay, or a capped backoff delay."""
 
         delay: float | None = None
         if retry_after:
             try:
-                delay = max(0.0, float(retry_after))
+                seconds = float(retry_after)
+                if math.isfinite(seconds):
+                    delay = max(0.0, seconds)
             except ValueError:
                 try:
                     retry_at = parsedate_to_datetime(retry_after)
@@ -124,11 +128,13 @@ class BinanceHistoricalTradeClient:
                 except (TypeError, ValueError, OverflowError):
                     delay = None
 
-        if delay is None:
-            delay = self.retry_base_delay_seconds * (2 ** attempt)
-            # Small jitter prevents synchronized retries without making tests
-            # or the upper bound unpredictable.
-            delay += random.uniform(0.0, min(0.25, delay * 0.1))
+        if delay is not None:
+            return delay
+
+        delay = self.retry_base_delay_seconds * (2 ** attempt)
+        # Small jitter prevents synchronized retries without making tests
+        # or the upper bound unpredictable.
+        delay += random.uniform(0.0, min(0.25, delay * 0.1))
 
         return min(delay, self.max_retry_delay_seconds)
 
@@ -158,6 +164,11 @@ class BinanceHistoricalTradeClient:
                 details = exc.read().decode("utf-8", errors="replace")
                 if exc.code in self.RETRYABLE_STATUS_CODES and attempt < self.max_retries:
                     delay = self._retry_delay(attempt, exc.headers.get("Retry-After"))
+                    if delay > self.max_retry_delay_seconds:
+                        raise BinanceHistoricalTradeError(
+                            f"Binance returned HTTP {exc.code} and asked to wait "
+                            f"{delay:.0f} seconds; not retrying: {details}"
+                        ) from exc
                     self._sleep(delay)
                     continue
                 raise BinanceHistoricalTradeError(

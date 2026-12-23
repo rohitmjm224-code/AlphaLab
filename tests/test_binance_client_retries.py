@@ -90,3 +90,44 @@ def test_client_does_not_retry_permanent_http_400(monkeypatch):
         raise AssertionError("Expected BinanceHistoricalTradeError")
 
     assert len(calls) == 1
+
+
+def _run_failing_request(monkeypatch, code, retry_after):
+    import market_data.recovery.binance_historical as module
+
+    calls = []
+    delays = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request)
+        headers = Message()
+        headers["Retry-After"] = retry_after
+        raise HTTPError(request.full_url, code, "error", headers, io.BytesIO(b""))
+
+    monkeypatch.setattr(module, "urlopen", fake_urlopen)
+    client = BinanceHistoricalTradeClient(
+        api_key="test",
+        max_retries=3,
+        sleep=delays.append,
+    )
+
+    try:
+        asyncio.run(client.fetch_trades("BTCUSDT", 123, 1))
+    except BinanceHistoricalTradeError as exc:
+        assert f"HTTP {code}" in str(exc)
+    else:
+        raise AssertionError("Expected BinanceHistoricalTradeError")
+
+    return len(calls), delays
+
+
+def test_client_never_retries_http_418(monkeypatch):
+    assert _run_failing_request(monkeypatch, 418, "5") == (1, [])
+
+
+def test_client_does_not_retry_early_when_retry_after_exceeds_cap(monkeypatch):
+    assert _run_failing_request(monkeypatch, 429, "600") == (1, [])
+
+
+def test_client_waits_full_retry_after_within_cap(monkeypatch):
+    assert _run_failing_request(monkeypatch, 429, "20") == (4, [20.0, 20.0, 20.0])
