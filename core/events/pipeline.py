@@ -1,3 +1,4 @@
+
 """Integrated asynchronous market-data ingestion pipeline."""
 
 from __future__ import annotations
@@ -292,14 +293,22 @@ class MarketDataPipeline:
         return self._accepting_events
 
     async def _handle_event(self, event: TradeEvent) -> None:
-        """Persist an event before updating live statistics."""
+        """Persist an event before updating live statistics.
+
+        When persistent storage is enabled, only newly inserted trades
+        contribute to market statistics. Duplicate trades are acknowledged
+        successfully but do not inflate the statistics.
+        """
 
         if self._trade_store is not None:
             async with self._storage_lock:
-                await asyncio.to_thread(
+                inserted = await asyncio.to_thread(
                     self._trade_store.save,
                     event,
                     self._storage_source,
                 )
+
+            if not inserted:
+                return
 
         self._statistics.record(event)

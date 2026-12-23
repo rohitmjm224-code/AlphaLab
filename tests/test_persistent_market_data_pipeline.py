@@ -182,3 +182,28 @@ def test_pipeline_reports_storage_disabled(tmp_path):
         await pipeline.close()
 
     asyncio.run(scenario())
+
+def test_pipeline_does_not_count_duplicate_persisted_events(tmp_path):
+    async def scenario():
+        pipeline = MarketDataPipeline(
+            database_path=tmp_path / "duplicates.db"
+        )
+
+        event = make_event("duplicate-trade-1")
+
+        await pipeline.start()
+
+        await pipeline.publish(event)
+        await pipeline.wait_until_idle()
+
+        await pipeline.publish(event)
+        await pipeline.wait_until_idle()
+
+        assert pipeline.stored_trade_count == 1
+        assert pipeline.snapshot("BTC/USDT").trade_count == 1
+        assert pipeline.metrics.processor.processed == 2
+        assert pipeline.metrics.processor.failed == 0
+
+        await pipeline.close()
+
+    asyncio.run(scenario())
