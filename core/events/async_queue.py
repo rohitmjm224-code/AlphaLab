@@ -38,9 +38,12 @@ class AsyncEventQueue:
         if maxsize <= 0:
             raise ValueError("maxsize must be greater than zero")
 
-        self._queue: asyncio.Queue[TradeEvent] = asyncio.Queue(
-            maxsize=maxsize
-        )
+        # The semaphore enforces capacity, so that an interrupted event can
+        # always be requeued, even when the queue is full.
+        self._queue: asyncio.Queue[TradeEvent] = asyncio.Queue()
+        self._maxsize = maxsize
+        self._slots = asyncio.Semaphore(maxsize)
+        self._over_capacity = 0
 
         self._published = 0
         self._consumed = 0
@@ -52,7 +55,8 @@ class AsyncEventQueue:
         if not isinstance(event, TradeEvent):
             raise TypeError("event must be a TradeEvent")
 
-        await self._queue.put(event)
+        await self._slots.acquire()
+        self._queue.put_nowait(event)
 
         self._published += 1
         self._high_watermark = max(
@@ -65,7 +69,26 @@ class AsyncEventQueue:
 
         event = await self._queue.get()
         self._consumed += 1
+
+        if self._over_capacity:
+            self._over_capacity -= 1
+        else:
+            self._slots.release()
+
         return event
+
+    def requeue(self, event: TradeEvent) -> None:
+        """
+        Return a retrieved but unprocessed event to the back of the queue.
+
+        Never waits, and may briefly exceed capacity. The original retrieval
+        is acknowledged here, so the caller must not call task_done() for it.
+        """
+
+        self._queue.put_nowait(event)
+        self._queue.task_done()
+        self._over_capacity += 1
+        self._consumed -= 1
 
     def task_done(self) -> None:
         """Mark one retrieved event as processed."""
@@ -87,13 +110,13 @@ class AsyncEventQueue:
     def capacity(self) -> int:
         """Return the maximum queue capacity."""
 
-        return self._queue.maxsize
+        return self._maxsize
 
     @property
     def is_full(self) -> bool:
         """Return whether the queue has reached its capacity."""
 
-        return self._queue.full()
+        return self._queue.qsize() >= self._maxsize
 
     @property
     def is_empty(self) -> bool:
@@ -109,6 +132,6 @@ class AsyncEventQueue:
             published=self._published,
             consumed=self._consumed,
             current_size=self._queue.qsize(),
-            capacity=self._queue.maxsize,
+            capacity=self._maxsize,
             high_watermark=self._high_watermark,
         )

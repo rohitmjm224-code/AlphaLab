@@ -113,10 +113,10 @@ class EventProcessor:
     async def start(self) -> None:
         """Start the configured number of event-processing workers."""
 
-        if self._running:
-            raise RuntimeError("Event processor is already running")
-
+        # A processor whose workers were all cancelled may be started again.
         if any(not task.done() for task in self._tasks):
+            if self._running:
+                raise RuntimeError("Event processor is already running")
             raise RuntimeError("Previous workers have not fully stopped")
 
         self._tasks = []
@@ -153,6 +153,12 @@ class EventProcessor:
 
         if not self._running:
             return
+
+        # join() would wait forever if no worker is left to drain the queue.
+        if self._queue.size and all(task.done() for task in self._tasks):
+            raise RuntimeError(
+                "No active workers to drain the queue; call start() first"
+            )
 
         self._running = False
 
@@ -221,11 +227,13 @@ class EventProcessor:
 
             try:
                 await self._process_event(event)
-
             except asyncio.CancelledError:
+                self._queue.requeue(event)
                 raise
-
-            finally:
+            except BaseException:
+                self._queue.task_done()
+                raise
+            else:
                 self._queue.task_done()
 
     @property
