@@ -22,6 +22,7 @@ class _InstrumentState:
     latest_exchange_timestamp: datetime | None = None
     latest_received_timestamp: datetime | None = None
     recent_received_timestamps: list[datetime] = field(default_factory=list)
+    seen_event_ids: set[tuple[str, str]] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,9 +45,16 @@ class MarketStatistics:
     """
     Aggregate trade statistics independently for each instrument.
 
+    Duplicate events are identified by their venue and trade ID within
+    each instrument. Repeated events do not change aggregate statistics.
+
     The rolling trade rate is calculated from received timestamps over
     a fixed-size time window. The denominator is always the configured
     window length, even during the initial warm-up period.
+
+    Event identities are retained in memory for the lifetime of each
+    instrument's statistics state. This provides exact duplicate detection
+    but means memory usage grows with the number of unique trades recorded.
     """
 
     def __init__(self, window_seconds: int = 60) -> None:
@@ -64,7 +72,7 @@ class MarketStatistics:
         self._states: dict[str, _InstrumentState] = {}
 
     def record(self, event: TradeEvent) -> None:
-        """Add one trade event to its instrument's statistics."""
+        """Add a trade event once to its instrument's statistics."""
 
         if not isinstance(event, TradeEvent):
             raise TypeError("event must be a TradeEvent")
@@ -73,6 +81,13 @@ class MarketStatistics:
             event.instrument_id,
             _InstrumentState(),
         )
+
+        event_identity = (event.venue, event.trade_id)
+
+        if event_identity in state.seen_event_ids:
+            return
+
+        state.seen_event_ids.add(event_identity)
 
         state.trade_count += 1
         state.total_quantity += event.quantity
