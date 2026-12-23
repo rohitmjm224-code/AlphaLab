@@ -148,7 +148,9 @@ class EventProcessor:
         Stop workers after all queued events have been acknowledged.
 
         Retries remain part of the current queue task, so shutdown waits
-        for their completion before cancelling idle workers.
+        for their completion before cancelling idle workers. The processor
+        stays marked as running until the workers have stopped, so a
+        cancelled call can safely be made again.
         """
 
         if not self._running:
@@ -159,8 +161,6 @@ class EventProcessor:
             raise RuntimeError(
                 "No active workers to drain the queue; call start() first"
             )
-
-        self._running = False
 
         await self._queue.join()
 
@@ -173,6 +173,7 @@ class EventProcessor:
         )
 
         self._tasks = []
+        self._running = False
 
     async def wait_until_idle(self) -> None:
         """Wait until all currently queued work is acknowledged."""

@@ -172,9 +172,8 @@ class MarketDataPipeline:
         """Stop accepting events and drain accepted work."""
 
         async with self._lifecycle_lock:
-            if not self._accepting_events:
-                return
-
+            # Always ask the processor: an earlier call may have been
+            # cancelled while draining. It returns at once if stopped.
             self._accepting_events = False
             await self._processor.stop()
 

@@ -145,7 +145,7 @@ streamlit run dashboard/app.py
 python -m pytest -q
 ```
 
-Latest verified result: 324 passed.
+Latest verified result: 326 passed.
 
 ## Future work
 
