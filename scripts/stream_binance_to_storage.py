@@ -77,6 +77,7 @@ async def main() -> None:
         worker_count=1,
         window_seconds=60,
         database_path=database_path,
+        storage_source="live",
     )
     provider = BinanceTradeStream()
     historical_client = BinanceHistoricalTradeClient()

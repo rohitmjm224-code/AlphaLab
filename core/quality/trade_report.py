@@ -32,6 +32,7 @@ class InstrumentQuality:
     timestamp_regressions: int = 0
     received_before_exchange: int = 0
     delayed_arrivals: int = 0
+    sources: dict[str, int] = field(default_factory=dict)
 
     @property
     def missing_ids(self) -> int:
@@ -77,18 +78,24 @@ def analyze_trades(database_path: str | Path) -> list[InstrumentQuality]:
     previous_time: dict[tuple[str, str], datetime] = {}
 
     try:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(trades)")
+        }
+        # This connection is read-only, so an old table is not migrated here.
+        source_column = "source" if "source" in columns else "'unknown'"
         cursor = connection.execute(
-            """
+            f"""
             SELECT instrument_id, venue, trade_id, price, quantity,
-                   exchange_timestamp, received_timestamp
+                   exchange_timestamp, received_timestamp, {source_column}
             FROM trades
             ORDER BY instrument_id, venue, CAST(trade_id AS INTEGER)
             """
         )
-        for instrument, venue, trade_id, price, quantity, sent, received in cursor:
+        for instrument, venue, trade_id, price, quantity, sent, received, source in cursor:
             key = (instrument, venue)
             report = reports.setdefault(key, InstrumentQuality(instrument, venue))
             report.rows += 1
+            report.sources[source] = report.sources.get(source, 0) + 1
             report.invalid_prices += not _is_positive_number(price)
             report.invalid_quantities += not _is_positive_number(quantity)
 

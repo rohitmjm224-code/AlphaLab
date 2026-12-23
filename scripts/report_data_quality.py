@@ -41,8 +41,10 @@ def main() -> None:
         print(f"Received before exchange:   {report.received_before_exchange:,}")
         print(
             f"Received >{DELAYED_ARRIVAL_SECONDS}s late:        "
-            f"{report.delayed_arrivals:,} (source not recorded)"
+            f"{report.delayed_arrivals:,}"
         )
+        for source, count in sorted(report.sources.items()):
+            print(f"Rows from {source + ':':<18}{count:,}")
         largest = sorted(report.gaps, key=lambda gap: gap[0] - gap[1])
         for start, end in largest[:LARGEST_GAPS_SHOWN]:
             print(f"  gap {start} to {end}: {end - start + 1:,} IDs")

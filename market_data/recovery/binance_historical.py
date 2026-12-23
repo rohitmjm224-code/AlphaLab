@@ -409,7 +409,7 @@ class BinanceTradeRecovery:
                 processed_this_batch = 0
                 while cursor in events_by_id and cursor <= range_end:
                     event = events_by_id[cursor]
-                    was_inserted = self.store.save(event)
+                    was_inserted = self.store.save(event, source="recovery")
                     if was_inserted:
                         inserted_events += 1
                     else:

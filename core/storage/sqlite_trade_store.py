@@ -12,6 +12,9 @@ from typing import Iterable
 from core.events.models import TradeEvent
 
 
+TRADE_SOURCES = ("live", "recovery", "unknown")
+
+
 class SQLiteTradeStore:
     """Store and retrieve TradeEvent records using thread-safe SQLite access."""
 
@@ -59,10 +62,23 @@ class SQLiteTradeStore:
                         exchange_timestamp TEXT NOT NULL,
                         received_timestamp TEXT NOT NULL,
                         buyer_is_maker INTEGER NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'unknown',
                         UNIQUE (instrument_id, venue, trade_id)
                     )
                     """
                 )
+                # Databases created before provenance was recorded. Their rows
+                # stay 'unknown' because the source cannot be reconstructed.
+                columns = {
+                    row["name"]
+                    for row in self._connection.execute("PRAGMA table_info(trades)")
+                }
+                if "source" not in columns:
+                    self._connection.execute(
+                        "ALTER TABLE trades ADD COLUMN "
+                        "source TEXT NOT NULL DEFAULT 'unknown'"
+                    )
+
                 self._connection.execute(
                     """
                     CREATE INDEX IF NOT EXISTS
@@ -121,18 +137,24 @@ class SQLiteTradeStore:
             int(event.buyer_is_maker),
         )
 
-    def save(self, event: TradeEvent) -> bool:
+    def save(self, event: TradeEvent, source: str = "unknown") -> bool:
         """Save one event. Return False if it is already stored."""
 
-        return self.save_many([event]) == 1
+        return self.save_many([event], source) == 1
 
-    def save_many(self, events: Iterable[TradeEvent]) -> int:
+    def save_many(
+        self, events: Iterable[TradeEvent], source: str = "unknown"
+    ) -> int:
         """Save multiple events in one transaction.
 
-        Duplicate events are ignored. Returns the number of inserted rows.
+        Duplicate events are ignored, so a row keeps the source that first
+        stored it. Returns the number of inserted rows.
         """
 
-        rows = [self._serialize_event(event) for event in events]
+        if source not in TRADE_SOURCES:
+            raise ValueError(f"source must be one of {TRADE_SOURCES}.")
+
+        rows = [(*self._serialize_event(event), source) for event in events]
 
         if not rows:
             return 0
@@ -151,9 +173,10 @@ class SQLiteTradeStore:
                         trade_id,
                         exchange_timestamp,
                         received_timestamp,
-                        buyer_is_maker
+                        buyer_is_maker,
+                        source
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     rows,
                 )

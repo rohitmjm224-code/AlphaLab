@@ -40,7 +40,10 @@ class MarketDataPipeline:
         worker_count: int = 1,
         window_seconds: int = 60,
         database_path: str | Path | None = None,
+        storage_source: str = "unknown",
     ) -> None:
+        self._storage_source = storage_source
+
         self._queue = AsyncEventQueue(maxsize=max_queue_size)
 
         self._statistics = MarketStatistics(
@@ -296,6 +299,7 @@ class MarketDataPipeline:
                 await asyncio.to_thread(
                     self._trade_store.save,
                     event,
+                    self._storage_source,
                 )
 
         self._statistics.record(event)
