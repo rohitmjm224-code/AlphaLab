@@ -26,6 +26,7 @@ INSTRUMENT_ID = f"BINANCE:{SYMBOL}"
 REPORT_INTERVAL_SECONDS = 5
 RECOVERY_BATCH_SIZE = 1000
 RECOVERY_MAX_IDS_PER_RUN = 2000
+RECONNECT_RECOVERY_BUDGET = 2000
 
 
 def print_connection_status(provider: BinanceTradeStream) -> None:
@@ -50,6 +51,8 @@ def print_recovery_status(coordinator: MarketDataRecoveryCoordinator) -> None:
     print(f"Recovery attempts:        {coordinator.recovery_attempts}")
     print(f"Recovery IDs attempted:  {coordinator.recovery_ids_attempted}")
     print(f"Recovery budget left:    {coordinator.recovery_budget_remaining}")
+    print(f"Reconnect budget left:    {coordinator.reconnect_budget_remaining}")
+    print(f"Halted by rate limit:     {'yes' if coordinator.recovery_halted else 'no'}")
     result = coordinator.last_recovery_result
     if result is not None:
         print(f"Recovery requested IDs:   {result.requested_ids}")
@@ -94,6 +97,7 @@ async def main() -> None:
         provider=provider,
         recovery=recovery,
         instrument_id=INSTRUMENT_ID,
+        reconnect_budget=RECONNECT_RECOVERY_BUDGET,
     )
 
     received_count = 0
@@ -110,6 +114,7 @@ async def main() -> None:
     print("Storage:                  SQLite")
     print(f"Recovery batch size:      {RECOVERY_BATCH_SIZE}")
     print(f"Recovery run budget:      {RECOVERY_MAX_IDS_PER_RUN} IDs")
+    print(f"Reconnect budget:         {RECONNECT_RECOVERY_BUDGET} IDs")
     print(f"BINANCE_API_KEY present:  {'yes' if os.getenv('BINANCE_API_KEY') else 'no'}")
     print("Historical recovery:      bounded; live ingestion continues on failure")
     print("Press Ctrl+C to stop.")

@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from market_data.recovery.binance_historical import (
     BinanceHistoricalTradeClient,
     BinanceHistoricalTradeError,
+    BinanceRateLimitError,
 )
 
 
@@ -131,3 +132,24 @@ def test_client_does_not_retry_early_when_retry_after_exceeds_cap(monkeypatch):
 
 def test_client_waits_full_retry_after_within_cap(monkeypatch):
     assert _run_failing_request(monkeypatch, 429, "20") == (4, [20.0, 20.0, 20.0])
+
+
+def test_client_reports_rate_limits_and_bans_distinctly(monkeypatch):
+    import market_data.recovery.binance_historical as module
+
+    for code, retry_after in ((418, "5"), (429, "600"), (429, "0")):
+
+        def fake_urlopen(request, timeout):
+            headers = Message()
+            headers["Retry-After"] = retry_after
+            raise HTTPError(request.full_url, code, "error", headers, io.BytesIO(b""))
+
+        monkeypatch.setattr(module, "urlopen", fake_urlopen)
+        client = BinanceHistoricalTradeClient(api_key="test", sleep=lambda delay: None)
+
+        try:
+            asyncio.run(client.fetch_trades("BTCUSDT", 123, 1))
+        except BinanceRateLimitError:
+            pass
+        else:
+            raise AssertionError("Expected BinanceRateLimitError")

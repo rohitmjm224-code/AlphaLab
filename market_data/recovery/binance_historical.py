@@ -43,6 +43,10 @@ class RecoveryResult:
     deferred_ids: int = 0
 
 
+class BinanceRateLimitError(BinanceHistoricalTradeError):
+    """Binance rate-limited (429) or banned (418) this client."""
+
+
 class BinanceHistoricalTradeClient:
     """Asynchronous client for Binance individual historical trades.
 
@@ -165,13 +169,23 @@ class BinanceHistoricalTradeClient:
                 if exc.code in self.RETRYABLE_STATUS_CODES and attempt < self.max_retries:
                     delay = self._retry_delay(attempt, exc.headers.get("Retry-After"))
                     if delay > self.max_retry_delay_seconds:
-                        raise BinanceHistoricalTradeError(
+                        error_type = (
+                            BinanceRateLimitError
+                            if exc.code == 429
+                            else BinanceHistoricalTradeError
+                        )
+                        raise error_type(
                             f"Binance returned HTTP {exc.code} and asked to wait "
                             f"{delay:.0f} seconds; not retrying: {details}"
                         ) from exc
                     self._sleep(delay)
                     continue
-                raise BinanceHistoricalTradeError(
+                error_type = (
+                    BinanceRateLimitError
+                    if exc.code in (418, 429)
+                    else BinanceHistoricalTradeError
+                )
+                raise error_type(
                     f"Binance returned HTTP {exc.code}: {details}"
                 ) from exc
             except URLError as exc:
@@ -311,6 +325,7 @@ class BinanceTradeRecovery:
         self,
         instrument_id: str,
         max_ids: int | None = None,
+        within: tuple[int, int] | None = None,
     ) -> RecoveryResult:
         """Recover at most the configured budget (or a smaller override)."""
 
@@ -330,15 +345,25 @@ class BinanceTradeRecovery:
 
         budget = min(self.max_ids_per_run, max_ids) if max_ids is not None else self.max_ids_per_run
         async with self._recovery_lock:
-            return await self._recover_missing_locked(normalized_instrument, budget)
+            return await self._recover_missing_locked(
+                normalized_instrument, budget, within
+            )
 
     async def _recover_missing_locked(
         self,
         instrument_id: str,
         budget: int,
+        within: tuple[int, int] | None = None,
     ) -> RecoveryResult:
         initial_snapshot = self.tracker.snapshot(instrument_id)
         ranges = initial_snapshot.missing_ranges
+        if within is not None:
+            # Restrict this call to the missing IDs inside the target window.
+            ranges = tuple(
+                (max(start, within[0]), min(end, within[1]))
+                for start, end in ranges
+                if start <= within[1] and end >= within[0]
+            )
         requested_ids = sum(end - start + 1 for start, end in ranges)
 
         fetched_ids = 0
