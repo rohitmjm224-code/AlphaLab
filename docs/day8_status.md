@@ -35,5 +35,5 @@ A later check matched 66,276 stored trades from 21 December 2026 against Binance
 - An unavailable ID at the start of a gap stalls that gap.
 - Recovery pauses reading from the live stream.
 - The rate-limit wait is not remembered across restarts.
-- Failed event handlers are not retried, so the pipeline is not lossless.
+- Failed event handlers are not retried, so the pipeline is not lossless. Retries and an in-memory dead-letter list were added later, in commit `1e251ab`.
 - Not production ready.
