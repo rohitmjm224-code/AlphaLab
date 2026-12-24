@@ -383,8 +383,8 @@ def test_recovery_counts_only_new_database_insertions(tmp_path):
         assert store.count(INSTRUMENT_ID) == 2
 
 
-def test_recovery_does_not_skip_a_missing_leading_id(tmp_path):
-    """A later ID in a response must not make recovery skip an earlier gap."""
+def test_recovery_keeps_an_unreturned_leading_id_missing(tmp_path):
+    """A later ID is stored, but the unreturned earlier ID stays missing."""
 
     tracker = TradeSequenceTracker()
     create_gap(tracker)
@@ -407,15 +407,12 @@ def test_recovery_does_not_skip_a_missing_leading_id(tmp_path):
         )
 
         assert result.requested_ids == 2
-        assert result.recovered_ids == 0
-        # Binance returned one valid record (103), but recovery did not
-        # process it because the leading missing ID (102) was absent.
         assert result.fetched_ids == 1
-        assert result.recovered_ids == 0
-        assert result.inserted_events == 0
-        assert result.unresolved_ids == 2
-        assert result.remaining_missing_ranges == ((102, 103),)
-        assert store.count(INSTRUMENT_ID) == 0
+        assert result.recovered_ids == 1
+        assert result.inserted_events == 1
+        assert result.unresolved_ids == 1
+        assert result.remaining_missing_ranges == ((102, 102),)
+        assert store.count(INSTRUMENT_ID) == 1
         assert client.calls == [("BTCUSDT", 102, 2)]
 
 

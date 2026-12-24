@@ -46,7 +46,7 @@ Verification record: [`docs/day8_status.md`](docs/day8_status.md).
 - An event interrupted by worker cancellation is requeued in memory only, so it is lost if the process exits.
 - Duplicate detection keeps every trade ID in memory, so memory grows with run time.
 - Budgeted recovery suits short outages. It cannot clear a multi-million-ID backlog.
-- An unavailable trade ID at the start of a gap stalls that gap.
+- Recovery passes over IDs that Binance does not return. They stay listed as missing and are requested again in later runs.
 - Recovery pauses reading from the live stream.
 - Rate-limit handling is unit tested only.
 
@@ -145,7 +145,7 @@ streamlit run dashboard/app.py
 python -m pytest -q
 ```
 
-Latest verified result: 329 passed.
+Latest verified result: 333 passed.
 
 ## Future work
 

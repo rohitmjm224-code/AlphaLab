@@ -392,6 +392,7 @@ class BinanceTradeRecovery:
                     break
 
                 events_by_id: dict[int, TradeEvent] = {}
+                highest_returned = cursor - 1
                 for raw_trade in raw_trades:
                     event = self._to_event(
                         raw_trade=raw_trade,
@@ -399,16 +400,17 @@ class BinanceTradeRecovery:
                         received_timestamp=self.clock(),
                     )
                     numeric_id = int(event.trade_id)
+                    highest_returned = max(highest_returned, numeric_id)
                     if cursor <= numeric_id < cursor + requested_limit:
                         events_by_id[numeric_id] = event
 
-                fetched_ids += len(events_by_id)
-                if not events_by_id:
+                # Nothing at or after the cursor: no evidence to move on.
+                if highest_returned < cursor:
                     break
 
-                processed_this_batch = 0
-                while cursor in events_by_id and cursor <= range_end:
-                    event = events_by_id[cursor]
+                fetched_ids += len(events_by_id)
+                for numeric_id in sorted(events_by_id):
+                    event = events_by_id[numeric_id]
                     was_inserted = self.store.save(event, source="recovery")
                     if was_inserted:
                         inserted_events += 1
@@ -416,13 +418,10 @@ class BinanceTradeRecovery:
                         already_stored_events += 1
                     self.tracker.observe(event)
                     recovered_ids += 1
-                    processed_this_batch += 1
-                    cursor += 1
 
-                # Do not skip a leading missing ID. Later IDs in the response
-                # remain unresolved and will be visible in the final snapshot.
-                if processed_this_batch == 0:
-                    break
+                # A later ID came back, so any ID skipped before it was not
+                # returned. It stays missing; recovery carries on past it.
+                cursor = min(highest_returned + 1, cursor + requested_limit)
 
             if attempted_ids >= budget:
                 break
