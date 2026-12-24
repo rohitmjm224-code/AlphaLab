@@ -81,6 +81,7 @@ This is one asset over a short period. It is **not** evidence of a persistent or
 ```text
 core/          instruments, events, storage, data quality (2.0)
 market_data/   Binance provider and historical recovery (2.0)
+data_layer/    common bar dataset and loaders (3.0)
 research/      one-minute bars and imbalance study (2.0)
 python/        analytics, features, signals, backtesting (1.0)
 dashboard/     Streamlit app (1.0)
@@ -145,7 +146,7 @@ streamlit run dashboard/app.py
 python -m pytest -q
 ```
 
-Latest verified result: 333 passed.
+Latest verified result: 352 passed.
 
 ## Future work
 
