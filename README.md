@@ -129,6 +129,14 @@ python scripts/run_imbalance_study.py --final
 
 The bar builder uses every file in that folder. The study splits at 19 December 2026, so reproducing the published figures needs exactly the files for 9 to 22 December.
 
+### A year of hourly bars
+
+```bash
+python scripts/download_klines.py
+```
+
+Saves verified hourly BTCUSDT bars for December 2025 to November 2026 to `data/research/BTCUSDT_1h.csv`.
+
 ### AlphaLab 1.0
 
 ```bash
@@ -146,7 +154,7 @@ streamlit run dashboard/app.py
 python -m pytest -q
 ```
 
-Latest verified result: 360 passed.
+Latest verified result: 367 passed.
 
 ## Future work
 
