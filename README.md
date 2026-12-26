@@ -83,6 +83,7 @@ core/          instruments, events, storage, data quality (2.0)
 market_data/   Binance provider and historical recovery (2.0)
 data_layer/    common bar dataset and loaders (3.0)
 prediction/    model features and targets (3.0)
+strategy/      prediction backtest (3.0)
 research/      one-minute bars and imbalance study (2.0)
 python/        analytics, features, signals, backtesting (1.0)
 dashboard/     Streamlit app (1.0)
@@ -155,7 +156,7 @@ streamlit run dashboard/app.py
 python -m pytest -q
 ```
 
-Latest verified result: 403 passed.
+Latest verified result: 416 passed.
 
 ## Future work
 
