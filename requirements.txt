@@ -10,3 +10,4 @@ yfinance
 streamlit
 
 websockets>=13.0
+scikit-learn>=1.5
